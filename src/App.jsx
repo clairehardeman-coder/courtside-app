@@ -18,7 +18,7 @@ const DEFAULT_RULES = `HOW A MATCH WORKS
 
 HOW THE TABLE WORKS
 - Teams are ranked by matches won first.
-- If teams are level, it's decided by games won, then by points scored.
+- If teams are level, it's decided by games won, then by points difference (points scored minus points conceded).
 
 PROMOTION AND RELEGATION
 - At the end of the season, the top teams move up a division and the bottom teams move down.
@@ -596,7 +596,7 @@ export default function App() {
     // Closed seasons only list teams that actually played (teams may have moved since).
     if (seasonObj && !seasonObj.closed) {
       for (const t of teams.filter((tt) => tt.categoryId === catKey && tt.division === div)) {
-        stats[t.id] = { teamId: t.id, matchesWon: 0, matchesLost: 0, gamesWon: 0, gamesLost: 0, points: 0, matches: 0 };
+        stats[t.id] = { teamId: t.id, matchesWon: 0, matchesLost: 0, gamesWon: 0, gamesLost: 0, points: 0, pointsAgainst: 0, matches: 0 };
       }
     }
     for (const m of data.matches.filter((mm) => mm.seasonId === seasonId && mm.categoryId === catKey && mm.division === div)) {
@@ -606,20 +606,21 @@ export default function App() {
         ptsA += g.a; ptsB += g.b;
         if (g.a > g.b) gA++; else if (g.b > g.a) gB++;
       }
-      if (!stats[m.teamA]) stats[m.teamA] = { teamId: m.teamA, matchesWon: 0, matchesLost: 0, gamesWon: 0, gamesLost: 0, points: 0, matches: 0 };
-      if (!stats[m.teamB]) stats[m.teamB] = { teamId: m.teamB, matchesWon: 0, matchesLost: 0, gamesWon: 0, gamesLost: 0, points: 0, matches: 0 };
-      stats[m.teamA].gamesWon += gA; stats[m.teamA].gamesLost += gB; stats[m.teamA].points += ptsA; stats[m.teamA].matches += 1;
-      stats[m.teamB].gamesWon += gB; stats[m.teamB].gamesLost += gA; stats[m.teamB].points += ptsB; stats[m.teamB].matches += 1;
+      if (!stats[m.teamA]) stats[m.teamA] = { teamId: m.teamA, matchesWon: 0, matchesLost: 0, gamesWon: 0, gamesLost: 0, points: 0, pointsAgainst: 0, matches: 0 };
+      if (!stats[m.teamB]) stats[m.teamB] = { teamId: m.teamB, matchesWon: 0, matchesLost: 0, gamesWon: 0, gamesLost: 0, points: 0, pointsAgainst: 0, matches: 0 };
+      stats[m.teamA].gamesWon += gA; stats[m.teamA].gamesLost += gB; stats[m.teamA].points += ptsA; stats[m.teamA].pointsAgainst += ptsB; stats[m.teamA].matches += 1;
+      stats[m.teamB].gamesWon += gB; stats[m.teamB].gamesLost += gA; stats[m.teamB].points += ptsB; stats[m.teamB].pointsAgainst += ptsA; stats[m.teamB].matches += 1;
       // Match winner is whoever won more games within that match (best of 3).
       if (gA > gB) { stats[m.teamA].matchesWon += 1; stats[m.teamB].matchesLost += 1; }
       else if (gB > gA) { stats[m.teamB].matchesWon += 1; stats[m.teamA].matchesLost += 1; }
     }
     return Object.values(stats)
-      .map((s) => ({ ...s, team: teams.find((t) => t.id === s.teamId) }))
+      .map((s) => ({ ...s, pointDiff: s.points - s.pointsAgainst, team: teams.find((t) => t.id === s.teamId) }))
       .filter((s) => s.team)
-      // Rank by matches won, then games won, then points. A team with no matches played
-      // has zero points, so it always sits below a team that played and lost.
-      .sort((x, y) => y.matchesWon - x.matchesWon || y.gamesWon - x.gamesWon || y.points - x.points);
+      // Rank by matches won, then games won, then points DIFFERENCE (scored minus conceded),
+      // so a longer 3-game match doesn't earn extra. Total points is only a last tie-break.
+      // A team with no matches played has zero everything, so it sits below a team that played and lost.
+      .sort((x, y) => y.matchesWon - x.matchesWon || y.gamesWon - x.gamesWon || y.pointDiff - x.pointDiff || y.points - x.points);
   };
 
   // Who moves at the end of a season, for every division. Returns one entry per division
@@ -1037,7 +1038,7 @@ export default function App() {
                             <div className="flex-1 min-w-0">
                               <p className="font-body font-semibold text-lg" style={{ overflowWrap: "anywhere" }}>{teamName(s.team)}</p>
                               <p className="font-body text-base" style={{ color: "var(--woodDark)" }}>
-                                Played {s.matches} · Games {s.gamesWon}-{s.gamesLost} · Points {s.points}
+                                Played {s.matches} · Games {s.gamesWon}-{s.gamesLost} · Point diff {s.pointDiff > 0 ? "+" : ""}{s.pointDiff}
                               </p>
                               {(waLink(s.team.phone) || waLink(s.team.phone2)) && (
                                 <div className="flex flex-wrap gap-1.5 mt-1.5">
