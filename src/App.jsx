@@ -18,7 +18,9 @@ const DEFAULT_RULES = `HOW A MATCH WORKS
 
 HOW THE TABLE WORKS
 - Teams are ranked by matches won first.
-- If teams are level, it's decided by games won, then by points difference (points scored minus points conceded).
+- If teams are level, it's decided by games difference (games won minus games lost).
+- If still level, it's decided by points difference (points scored minus points conceded).
+- This means a 2-0 win is worth more than a 2-1 win.
 
 PROMOTION AND RELEGATION
 - At the end of the season, the top teams move up a division and the bottom teams move down.
@@ -615,12 +617,13 @@ export default function App() {
       else if (gB > gA) { stats[m.teamB].matchesWon += 1; stats[m.teamA].matchesLost += 1; }
     }
     return Object.values(stats)
-      .map((s) => ({ ...s, pointDiff: s.points - s.pointsAgainst, team: teams.find((t) => t.id === s.teamId) }))
+      .map((s) => ({ ...s, pointDiff: s.points - s.pointsAgainst, gamesDiff: s.gamesWon - s.gamesLost, team: teams.find((t) => t.id === s.teamId) }))
       .filter((s) => s.team)
-      // Rank by matches won, then games won, then points DIFFERENCE (scored minus conceded),
-      // so a longer 3-game match doesn't earn extra. Total points is only a last tie-break.
+      // Rank by matches won, then games DIFFERENCE (won minus lost), then points DIFFERENCE
+      // (scored minus conceded). A 2-0 win beats a 2-1 win, and longer matches earn nothing extra.
+      // Total points is only a last tie-break.
       // A team with no matches played has zero everything, so it sits below a team that played and lost.
-      .sort((x, y) => y.matchesWon - x.matchesWon || y.gamesWon - x.gamesWon || y.pointDiff - x.pointDiff || y.points - x.points);
+      .sort((x, y) => y.matchesWon - x.matchesWon || y.gamesDiff - x.gamesDiff || y.pointDiff - x.pointDiff || y.points - x.points);
   };
 
   // Who moves at the end of a season, for every division. Returns one entry per division
@@ -1038,7 +1041,7 @@ export default function App() {
                             <div className="flex-1 min-w-0">
                               <p className="font-body font-semibold text-lg" style={{ overflowWrap: "anywhere" }}>{teamName(s.team)}</p>
                               <p className="font-body text-base" style={{ color: "var(--woodDark)" }}>
-                                Played {s.matches} · Games {s.gamesWon}-{s.gamesLost} · Point diff {s.pointDiff > 0 ? "+" : ""}{s.pointDiff}
+                                Played {s.matches} · Games {s.gamesWon}-{s.gamesLost} ({s.gamesDiff > 0 ? "+" : ""}{s.gamesDiff}) · Point diff {s.pointDiff > 0 ? "+" : ""}{s.pointDiff}
                               </p>
                               {(waLink(s.team.phone) || waLink(s.team.phone2)) && (
                                 <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -1497,3 +1500,4 @@ export default function App() {
     </div>
   );
 }
+
