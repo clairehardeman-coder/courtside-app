@@ -274,6 +274,10 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [tab, setTab] = useState("standings");
   const [rulesEditing, setRulesEditing] = useState(false);
+  const [editM, setEditM] = useState(null); // { id, g1a, g1b, g2a, g2b, g3a, g3b }
+  const [editError, setEditError] = useState("");
+  const [showAllResults, setShowAllResults] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
   const [rulesDraft, setRulesDraft] = useState("");
   const [catId, setCatId] = useState("cat_main");
   const [findQuery, setFindQuery] = useState("");
@@ -761,7 +765,53 @@ export default function App() {
     }
   };
 
-  const removeMatch = (id) => persist({ ...data, matches: data.matches.filter((m) => m.id !== id) }, { matches: (latest) => latest.filter((m) => m.id !== id) });
+  const startEdit = (m) => {
+    const g = (i, k) => (m.games[i] ? String(m.games[i][k]) : "");
+    setEditError("");
+    setEditM({ id: m.id, g1a: g(0, "a"), g1b: g(0, "b"), g2a: g(1, "a"), g2b: g(1, "b"), g3a: g(2, "a"), g3b: g(2, "b") });
+  };
+
+  // Changes ONE match only: fetch the newest data, swap just this match's scores, save.
+  const saveEdit = async () => {
+    if (editSaving || !editM) return;
+    const { id, g1a, g1b, g2a, g2b, g3a, g3b } = editM;
+    if (!isValidGame(g1a, g1b) || !isValidGame(g2a, g2b)) { setEditError("Enter valid scores for Game 1 and Game 2 (first to 11, win by 2)."); return; }
+    let game3 = null;
+    if (g3a !== "" || g3b !== "") {
+      if (!isValidGame(g3a, g3b)) { setEditError("Game 3 isn't a valid score. Fix it, or clear both boxes if it wasn't played."); return; }
+      game3 = { a: Number(g3a), b: Number(g3b) };
+    }
+    const split = (Number(g1a) > Number(g1b)) !== (Number(g2a) > Number(g2b));
+    if (split && !game3) { setEditError("The match is 1–1 after two games, so Game 3 is needed."); return; }
+    setEditError("");
+    setEditSaving(true);
+    saveBusy = true;
+    setSaveStatus("saving");
+    try {
+      const raw = await loadLeagueData();
+      const base = raw ? normalizeData(raw) : data;
+      if (!base.matches.some((m) => m.id === id)) { setSaveStatus("idle"); setEditError("That match has just been removed by someone, so it can't be edited."); return; }
+      const games = [{ a: Number(g1a), b: Number(g1b) }, { a: Number(g2a), b: Number(g2b)}, game3];
+      const next = { ...base, matches: base.matches.map((m) => (m.id === id ? { ...m, games } : m)) };
+      await saveLeagueData(next);
+      setData(next);
+      setSaveStatus("saved");
+      setLastSavedAt(Date.now());
+      setEditM(null);
+    } catch (e) {
+      console.error("Match edit error:", e);
+      setSaveStatus("error");
+      setEditError("Changes not saved. Please try again.");
+    } finally {
+      saveBusy = false;
+      setEditSaving(false);
+    }
+  };
+
+  const removeMatch = (id) => {
+    if (!window.confirm("Remove this result? This can't be undone.")) return;
+    persist({ ...data, matches: data.matches.filter((m) => m.id !== id) }, { matches: (latest) => latest.filter((m) => m.id !== id) });
+  };
 
   const deleteSeason = (seasonId) => {
     const season = data.seasons.find((s) => s.id === seasonId);
@@ -807,6 +857,10 @@ export default function App() {
     [data.matches, activeSeason, logDiv, cid]
   );
 
+  const divResults = viewingSeason
+    ? data.matches.filter((m) => m.seasonId === viewingSeason.id && m.categoryId === cid && m.division === standingsDiv)
+        .slice().reverse() // newest first
+    : [];
   const viewingOpen = viewingSeason && !viewingSeason.closed;
   const movers = viewingOpen ? computeMoves(viewingSeason.id, cid)[standingsDiv] : { ups: [], downs: [] };
   const promoteCandidates = movers ? movers.ups : [];
@@ -1008,6 +1062,38 @@ export default function App() {
                         </div>
                       ))}
                     </div>
+                    <div className="mt-5">
+                      <p className="font-display text-2xl mb-3">Results{divResults.length ? ` (${divResults.length})` : ""}</p>
+                      {divResults.length === 0 ? (
+                        <p className="font-body text-base" style={{ color: "var(--woodDark)" }}>No results logged in {divisions[standingsDiv]} yet.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {(showAllResults ? divResults : divResults.slice(0, 8)).map((m) => {
+                            const tA = data.teams.find((t) => t.id === m.teamA);
+                            const tB = data.teams.find((t) => t.id === m.teamB);
+                            let gA = 0, gB = 0;
+                            for (const g of m.games.filter((g) => g)) { if (g.a > g.b) gA++; else gB++; }
+                            const gs = m.games.filter((g) => g).map((g) => `${g.a}–${g.b}`).join(", ");
+                            const aWon = gA > gB;
+                            return (
+                              <div key={m.id} className="rounded-lg px-4 py-3" style={{ border: "1px solid var(--woodDark)", background: "white" }}>
+                                <div className="flex items-center justify-between gap-3">
+                                  <p className="font-body text-lg" style={{ fontWeight: aWon ? 700 : 400, overflowWrap: "anywhere" }}>{teamName(tA)}</p>
+                                  <p className="font-mono text-xl font-semibold shrink-0">{gA}–{gB}</p>
+                                  <p className="font-body text-lg text-right" style={{ fontWeight: aWon ? 400 : 700, overflowWrap: "anywhere" }}>{teamName(tB)}</p>
+                                </div>
+                                <p className="font-mono text-sm mt-1" style={{ color: "var(--woodDark)" }}>{fmtDate(m.date)} · {gs}</p>
+                              </div>
+                            );
+                          })}
+                          {divResults.length > 8 && (
+                            <button onClick={() => setShowAllResults(!showAllResults)} className="w-full font-body text-base font-semibold py-3 rounded-xl" style={{ border: "2px solid var(--woodDark)" }}>
+                              {showAllResults ? "Show fewer" : `Show all ${divResults.length} results`}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     {(promoteCandidates.length > 0 || relegateCandidates.length > 0) && (
                       <div className="rounded-xl p-4 mt-5" style={{ border: "1px solid var(--woodDark)", background: "rgba(255,92,1,0.1)" }}>
                         <p className="font-display text-xl">If the season ended today</p>
@@ -1125,13 +1211,33 @@ export default function App() {
                         const tB = data.teams.find((t) => t.id === m.teamB);
                         const gs = m.games.filter((g) => g).map((g) => `${g.a}-${g.b}`).join(", ");
                         return (
-                          <div key={m.id} className="rounded-lg px-3 py-3 flex items-center justify-between text-base" style={{ border: "1px solid var(--woodDark)", background: "white" }}>
-                            <div className="font-body">
-                              <span className="font-mono text-sm mr-2" style={{ color: "var(--woodDark)" }}>{m.date.slice(5)}</span>
-                              {teamName(tA)} vs {teamName(tB)} <span className="font-mono text-sm">({gs})</span>
+                          <div key={m.id} className="rounded-lg px-3 py-3 text-base" style={{ border: "1px solid var(--woodDark)", background: "white" }}>
+                            <div className="flex items-center justify-between">
+                              <div className="font-body">
+                                <span className="font-mono text-sm mr-2" style={{ color: "var(--woodDark)" }}>{m.date.slice(5)}</span>
+                                {teamName(tA)} vs {teamName(tB)} <span className="font-mono text-sm">({gs})</span>
+                              </div>
+                              {adminMode && !(editM && editM.id === m.id) && (
+                                <div className="shrink-0 ml-2 flex gap-3">
+                                  <button onClick={() => startEdit(m)} className="font-body text-sm font-semibold" style={{ color: "var(--court)" }}>Edit</button>
+                                  <button onClick={() => removeMatch(m.id)} className="font-mono text-xs" style={{ color: "#B23A3A" }}>remove</button>
+                                </div>
+                              )}
                             </div>
-                            {adminMode && (
-                              <button onClick={() => removeMatch(m.id)} className="font-mono text-xs shrink-0 ml-2" style={{ color: "#B23A3A" }}>remove</button>
+                            {adminMode && editM && editM.id === m.id && (
+                              <div className="mt-3 space-y-2">
+                                <p className="font-body text-sm font-semibold" style={{ color: "var(--court)" }}>Fix the scores ({teamName(tA)} first, {teamName(tB)} second)</p>
+                                <GameInputs label="Game 1" a={editM.g1a} b={editM.g1b} onA={(v) => setEditM({ ...editM, g1a: v })} onB={(v) => setEditM({ ...editM, g1b: v })} />
+                                <GameInputs label="Game 2" a={editM.g2a} b={editM.g2b} onA={(v) => setEditM({ ...editM, g2a: v })} onB={(v) => setEditM({ ...editM, g2b: v })} />
+                                <GameInputs label="Game 3*" a={editM.g3a} b={editM.g3b} onA={(v) => setEditM({ ...editM, g3a: v })} onB={(v) => setEditM({ ...editM, g3b: v })} />
+                                {editError && <p className="font-body text-base font-semibold" style={{ color: "#B23A3A" }}>{editError}</p>}
+                                <div className="flex gap-2">
+                                  <button onClick={saveEdit} disabled={editSaving} className="font-body font-bold text-base py-3 rounded-xl flex-1" style={{ background: "var(--court)", color: "var(--cream)", opacity: editSaving ? 0.6 : 1 }}>
+                                    {editSaving ? "Saving…" : "Save changes"}
+                                  </button>
+                                  <button onClick={() => setEditM(null)} disabled={editSaving} className="font-body font-semibold text-base py-3 px-5 rounded-xl" style={{ border: "1px solid var(--woodDark)" }}>Cancel</button>
+                                </div>
+                              </div>
                             )}
                           </div>
                         );
